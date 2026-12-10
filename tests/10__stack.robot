@@ -1,7 +1,8 @@
 *** Settings ***
 Documentation     What automx works with on a real node: an OpenLDAP user domain with a user,
-...               a mail module on it with an alias, and dnshelper managing the mail domain's
-...               zone on a local PowerDNS. Nothing here leaves the node, apart from pulling
+...               a mail module on it with an alias, SOGo on that mail module (calendars,
+...               contacts and ActiveSync), and dnshelper managing the mail domain's zone on a
+...               local PowerDNS. Nothing here leaves the node, apart from pulling
 ...               images and reading the NethForge repository.
 Resource          automx.resource
 
@@ -30,6 +31,15 @@ Install mail on the user domain, with an alias
     ${domains} =    Run action    module/${id}/list-domains
     ${names} =    Evaluate    [d['domain'] for d in $domains]
     Should Contain    ${names}    ${MAIL_DOMAIN}
+
+Install SOGo on the mail module
+    # automx finds it from its environment in Redis (DESIGN.md 2, v2 notes):
+    # its image, TRAEFIK_HOST, DAV, ACTIVESYNC and MAIL_SERVER.
+    ${id} =    Install module    sogo
+    Set Global Variable    ${SOGO_ID}    ${id}
+    ${uuid} =    Execute Command    redis-cli HGET module/${MAIL_ID}/environment MODULE_UUID
+    Run action    module/${id}/configure-module
+    ...    {"mail_server":"${uuid}","admin_users":"${TEST_LOGIN}","mail_domain":"${MAIL_DOMAIN}","host":"${SOGO_HOST}","lets_encrypt":false,"workers_count":"1","auxiliary_account":false,"activesync":true,"dav":true}
 
 Start PowerDNS with the mail domain's zone
     # Runs as a non-root user and binds port 53 inside the container: podman

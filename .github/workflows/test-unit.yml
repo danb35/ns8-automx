@@ -1,7 +1,8 @@
 name: "Unit tests"
 
-# Python unit tests for imageroot/pypkg (the renderer/DNS/state logic) and
-# imageroot/bin (render-automx-conf, automx-ldap-lookup), against a fake
+# Python unit tests for imageroot/pypkg (the renderer/DNS/state logic),
+# imageroot/bin (render-automx-conf, automx-ldap-lookup) and some actions and
+# event handlers, against a fake
 # "agent"/"ldap" module -- see tests/unit/stub_agent.py -- since the real
 # ones only exist on an NS8 node or inside the automx-app container
 # (DESIGN.md 9.1). Modeled on ns8-dnshelper's test-helper.yml.
@@ -11,12 +12,16 @@ on:
     paths:
       - 'imageroot/pypkg/**'
       - 'imageroot/bin/**'
+      - 'imageroot/actions/**'
+      - 'imageroot/events/**'
       - 'tests/unit/**'
       - '.github/workflows/test-unit.yml'
   pull_request:
     paths:
       - 'imageroot/pypkg/**'
       - 'imageroot/bin/**'
+      - 'imageroot/actions/**'
+      - 'imageroot/events/**'
       - 'tests/unit/**'
       - '.github/workflows/test-unit.yml'
   workflow_dispatch:
@@ -27,14 +32,23 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # automx/signing.py runs in the NS8 agent's Python environment, whose
+    # cryptography depends on the node: 39.0.0 on older cores, 46.0.3 on a
+    # Debian 13 node (Python 3.13). Each takes its own branch of
+    # signing._not_valid(), so test both.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: '3.11'
+            cryptography: '39.0.0'
+          - python: '3.13'
+            cryptography: '46.0.3'
+    name: "Python ${{ matrix.python }}, cryptography ${{ matrix.cryptography }}"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
-      # automx/signing.py runs in the NS8 agent's Python environment, whose
-      # cryptography depends on the node (39.0.0 on older cores, 46.0.3 on
-      # Debian 13). Test the oldest; newer ones run the other branch of
-      # signing._not_valid().
-      - run: python3 -m pip install cryptography==39.0.0
+          python-version: ${{ matrix.python }}
+      - run: python3 -m pip install cryptography==${{ matrix.cryptography }}
       - run: python3 -m unittest discover -s tests/unit -v
