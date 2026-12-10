@@ -338,15 +338,15 @@ class NodeIntegration(unittest.TestCase):
         rc, out = api(cls.automx, 'check-dns', {'domain': MAIL_DOMAIN})
         self.assertEqual(rc, 0)
         dns = out['results'][0]['dns']
-        if DNSHELPER_MODULE_ID:
-            # Either the zone isn't managed, or it is but this module has
-            # no rule yet (DESIGN.md 5.3.6) -- both are legitimate first-run
-            # states; a live "ok" would mean the operator pre-created the
-            # records, which is also fine.
-            self.assertIn(dns['managed'], (True, False))
-        else:
+        statuses = {r['status'] for r in dns['records']}
+        if DNSHELPER_MODULE_ID and dns['managed'] and not dns['allowed']:
+            # No access rule for this instance yet (DESIGN.md 5.3.6), as in CI
+            self.assertEqual(statuses, {'not_permitted'})
+        elif not dns['managed']:
+            # The lookup of 5.4: never a dnshelper answer
+            self.assertNotIn('not_permitted', statuses)
+        if not DNSHELPER_MODULE_ID:
             self.assertFalse(dns['managed'])
-            self.assertTrue(all(r['status'] in ('missing', 'unknown') for r in dns['records']))
 
     def test_07_get_dns_plan_lists_the_three_records(self):
         cls = type(self)
