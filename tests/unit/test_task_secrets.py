@@ -68,6 +68,9 @@ def sources():
     paths += glob.glob(os.path.join(IMAGEROOT, "events", "*", "[0-9]*"))
     paths += glob.glob(os.path.join(IMAGEROOT, "update-module.d", "*"))
     for path in sorted(paths):
+        # Files only: other tests' imports leave __pycache__ directories
+        if not os.path.isfile(path):
+            continue
         with open(path, encoding="utf-8") as f:
             yield path, f.read()
 
