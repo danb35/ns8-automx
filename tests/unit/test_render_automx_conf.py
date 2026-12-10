@@ -262,6 +262,74 @@ class SigningRenderTests(unittest.TestCase):
         self.paths = {
             name: os.path.join(self.tmpdir.name, "signing", name + ".staging") for name in render.SIGNING_FILES
         }
+        # The material held from the last render is read from STATE_DIR
+        patcher = mock.patch.object(render.state, "STATE_DIR", self.tmpdir.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop(render.signing.REFRESH_VAR, None)
+        self.addCleanup(os.environ.pop, render.signing.REFRESH_VAR, None)
+
+    def hold(self, status, cert=b"HELD-CERT", key=b"HELD-KEY"):
+        """Signing material as the last render left it in place."""
+        held = os.path.join(self.tmpdir.name, "signing")
+        os.makedirs(held, exist_ok=True)
+        for name, content in (("cert.pem", cert), ("key.pem", key)):
+            with open(os.path.join(held, name), "wb") as f:
+                f.write(content)
+        with open(os.path.join(held, "status.json"), "w") as f:
+            json.dump(status, f)
+
+    HELD = {"host": "node.example.net", "certificate_type": "internal", "problem": None, "trusted": True}
+
+    def write_with_fetch(self, expires_soon=False):
+        """write_signing() with Traefik answering a new certificate; returns
+        the fetch mock."""
+        with mock.patch.object(render.signing, "fetch", return_value=("internal", b"NEW-CERT", b"NEW-KEY")) as fetch, \
+                mock.patch.object(render.signing, "problem", return_value=None), \
+                mock.patch.object(render.signing, "trusted", return_value=True), \
+                mock.patch.object(render.signing, "expires_soon", return_value=expires_soon):
+            self.assertTrue(render.write_signing(self.paths, "node.example.net"))
+        return fetch
+
+    def cert(self):
+        with open(self.paths["cert.pem"]) as f:
+            return f.read()
+
+    # get-certificate's output holds the private key and stays in Redis for
+    # hours (issue #82): a render reuses what it holds when it can.
+
+    def test_held_material_is_reused_without_asking_traefik(self):
+        self.hold(self.HELD)
+        fetch = self.write_with_fetch()
+        fetch.assert_not_called()
+        self.assertEqual(self.cert(), "HELD-CERT")
+        self.assertEqual(os.stat(self.paths["key.pem"]).st_mode & 0o777, 0o600)
+        self.assertEqual(self.status(), self.HELD)
+
+    def test_certificate_changed_fetches_again(self):
+        self.hold(self.HELD)
+        os.environ[render.signing.REFRESH_VAR] = "1"
+        self.write_with_fetch().assert_called_once_with("node.example.net")
+        self.assertEqual(self.cert(), "NEW-CERT")
+
+    def test_another_service_host_fetches_again(self):
+        self.hold(dict(self.HELD, host="old.example.net"))
+        self.write_with_fetch().assert_called_once()
+
+    def test_a_certificate_close_to_expiry_is_fetched_again(self):
+        self.hold(self.HELD)
+        self.write_with_fetch(expires_soon=True).assert_called_once()
+
+    def test_without_a_usable_certificate_it_asks_each_time(self):
+        # Traefik's self-signed fallback: the first real certificate is
+        # picked up even if no certificate-changed event reports it.
+        self.hold(dict(self.HELD, certificate_type="selfsigned", problem="no_certificate", trusted=None))
+        self.write_with_fetch().assert_called_once()
+
+    def test_held_status_without_its_files_fetches_again(self):
+        self.hold(self.HELD)
+        os.remove(os.path.join(self.tmpdir.name, "signing", "key.pem"))
+        self.write_with_fetch().assert_called_once()
 
     def status(self):
         with open(self.paths["status.json"]) as f:
@@ -444,12 +512,8 @@ class MainOrchestrationTests(unittest.TestCase):
     def test_zero_enabled_domains_exits_nonzero(self):
         render.state.save_domains({"example.com": {"enabled": False}})
         agent = stub_agent.build(
-            list_service_providers_result=[{"module_id": "mail1"}],
+            list_service_providers_result=[{"module_id": "mail1", "user_domain": "ad.example.com", "mail_hostname": "mail.example.com"}],
             tasks_run=lambda agent_id, action, data, **kw: {
-                "get-configuration": {
-                    "exit_code": 0,
-                    "output": {"hostname": "mail.example.com", "user_domain": {"name": "ad.example.com"}},
-                },
                 "list-domains": {"exit_code": 0, "output": [{"domain": "example.com"}]},
             }[action],
         )
@@ -459,12 +523,8 @@ class MainOrchestrationTests(unittest.TestCase):
 
     def _agent_for_successful_render(self, **kwargs):
         return stub_agent.build(
-            list_service_providers_result=[{"module_id": "mail1"}],
+            list_service_providers_result=[{"module_id": "mail1", "user_domain": "ad.example.com", "mail_hostname": "mail.example.com"}],
             tasks_run=lambda agent_id, action, data, **kw: {
-                "get-configuration": {
-                    "exit_code": 0,
-                    "output": {"hostname": "mail.example.com", "user_domain": {"name": "ad.example.com"}},
-                },
                 "list-domains": {"exit_code": 0, "output": [{"domain": "example.com"}]},
                 "get-fqdn": {"exit_code": 0, "output": {"hostname": "node", "domain": "example.net"}},
             }[action],
@@ -481,12 +541,8 @@ class MainOrchestrationTests(unittest.TestCase):
         if settings:
             render.state.save_settings(settings)
         agent = stub_agent.build(
-            list_service_providers_result=[{"module_id": "mail1"}],
+            list_service_providers_result=[{"module_id": "mail1", "user_domain": "ad.example.com", "mail_hostname": "mail.example.com"}],
             tasks_run=lambda agent_id, action, data, **kw: {
-                "get-configuration": {
-                    "exit_code": 0,
-                    "output": {"hostname": "mail.example.com", "user_domain": {"name": "ad.example.com"}},
-                },
                 "list-domains": {"exit_code": 0, "output": [{"domain": "a.example"}, {"domain": "b.example"}]},
                 "get-fqdn": {"exit_code": 0, "output": {"hostname": "node", "domain": "example.net"}},
             }[action],

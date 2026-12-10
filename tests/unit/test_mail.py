@@ -177,6 +177,37 @@ class NotConfiguredTests(MailTestCase):
                 mail.get_instance_info(self.make_rdb(), uuid)
 
 
+class InstanceInfoTests(MailTestCase):
+    # The hostname and user domain come from Redis: ns8-mail's
+    # get-configuration output holds the LDAP bind password (issue #82).
+
+    def setUp(self):
+        super().setUp()
+        self.agent.tasks.run = mock.Mock(
+            side_effect=lambda agent_id, action, data, **kw: {
+                "list-domains": {"exit_code": 0, "output": [{"domain": "far.example"}]},
+            }[action]
+        )
+        os.environ["MAIL_SERVER"] = "uuid-far"
+
+    def test_hostname_from_the_environment_and_user_domain_from_the_imap_key(self):
+        rdb = FakeRedis({"module/mail1/environment": {"POSTFIX_HOSTNAME": "smtp.far.example"}})
+        self.assertEqual(
+            mail.get_instance_info(rdb),
+            ("mail1", "smtp.far.example", "far.example", {"far.example"}),
+        )
+        actions = [c.kwargs.get("action") for c in self.agent.tasks.run.call_args_list]
+        self.assertEqual(actions, ["list-domains"])
+
+    def test_hostname_falls_back_to_the_imap_key(self):
+        self.assertEqual(mail.get_instance_info(self.rdb)[1], "mail.far.example")
+
+    def test_no_hostname_anywhere_is_not_configured(self):
+        os.environ["MAIL_SERVER"] = "uuid-near"
+        with self.assertRaises(mail.MailNotConfigured):
+            mail.get_instance_info(self.rdb)
+
+
 class UsersTests(MailTestCase):
     def test_users_of_finds_other_automx_instances_only(self):
         rdb = cluster(

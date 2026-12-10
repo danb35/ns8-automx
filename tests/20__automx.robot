@@ -252,7 +252,7 @@ Check that profiles are signed with the service host's certificate
     ${config} =    Run action    module/${AUTOMX_ID}/get-configuration    {}
     Should Not Be Equal    ${config}[signing][problem]    ${None}
     ${rc} =    Execute Command
-    ...    runagent -m ${traefik} sh -c 'echo UPLOAD_CERTIFICATE_VERIFY_TYPE=selfsign >> environment' && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=${fqdn} -addext subjectAltName=DNS:${fqdn} -addext keyUsage=critical,digitalSignature,keyCertSign -keyout /root/automx-ci.key -out /root/automx-ci.crt
+    ...    runagent -m ${traefik} sh -c 'echo UPLOAD_CERTIFICATE_VERIFY_TYPE=selfsign >> environment' && openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=${fqdn} -addext subjectAltName=DNS:${fqdn} -addext keyUsage=critical,digitalSignature,keyCertSign -keyout /root/automx-ci.key -out /root/automx-ci.crt
     ...    return_rc=True  return_stdout=False
     Should Be Equal As Integers    ${rc}    0
     ${cert} =    Execute Command    base64 -w0 /root/automx-ci.crt

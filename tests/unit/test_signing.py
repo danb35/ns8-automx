@@ -92,6 +92,19 @@ class ProblemTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("openssl"), "needs the openssl command")
+class ExpiresSoonTests(unittest.TestCase):
+    def test_a_fresh_certificate(self):
+        cert, _key = make_pair(days=(-1, 60))
+        self.assertFalse(signing.expires_soon(cert))
+
+    def test_within_the_refresh_window(self):
+        cert, _key = make_pair(days=(-80, 10))
+        self.assertTrue(signing.expires_soon(cert))
+
+    def test_garbage_counts_as_expiring(self):
+        self.assertTrue(signing.expires_soon(b"not a certificate"))
+
+
 class TrustedTests(unittest.TestCase):
     def test_self_signed_is_not_trusted(self):
         cert_pem, _ = make_pair()

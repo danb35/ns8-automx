@@ -192,9 +192,10 @@ argument-less ones, since the admin UI sends no payload.
   nothing stored, the nearest mail module no other instance uses is the default, recorded once
   a domain is enabled. See DESIGN.md 3.2.
 - **Mail domains and users**: `automx.conf` is rendered from the mail module's own
-  domains and hostname (`mail@any:reader`, core's built-in role for `get-*`, `list-*`, `show-*`
-  and `read-*` actions) and from the domain's LDAP/AD parameters via
-  `agent.ldapproxy.Ldapproxy()` (`cluster:accountconsumer`). See DESIGN.md 3.1–3.3.
+  domains (`list-domains`, allowed by `mail@any:reader`, core's built-in role for `get-*`,
+  `list-*`, `show-*` and `read-*` actions), its hostname and user domain (read from Redis) and
+  the domain's LDAP/AD parameters via `agent.ldapproxy.Ldapproxy()` (`cluster:accountconsumer`).
+  See DESIGN.md 3.1–3.3.
 - **Login/display-name lookup** does not use automx's native `backend = ldap`: it cannot
   express "match the login attribute against the local part, else match `mail` against
   the full address" in a single filter, and it hard-fails instead of falling back on a
@@ -211,6 +212,14 @@ argument-less ones, since the admin UI sends no payload.
   (`get-certificate`, allowed by `traefik@node:reader`) and has automx sign `.mobileconfig` profiles with it; a
   certificate automx can't use is skipped with the reason shown in Settings. See
   `imageroot/pypkg/automx/signing.py`.
+- **Secrets in task records**: NS8 keeps each task's output in Redis for hours, unmasked. No
+  automx action outputs a secret, and automx avoids starting tasks on other modules whose
+  output holds one: it reads the mail hostname and user domain from Redis instead of ns8-mail's
+  `get-configuration`, which returns the LDAP bind password. Traefik's `get-certificate` returns
+  the certificate's private key; with signing on, automx asks for it only when the certificate
+  it holds may be out of date, so a copy of the key stays in Traefik's task records for some
+  hours after each of those. `tests/unit/test_task_secrets.py` lists every action automx starts
+  and what it returns. See DESIGN.md 8.
 - **Groupware** (CalDAV/CardDAV, ActiveSync) is read from the chosen module's own
   environment in Redis (SOGo, WebTop) or its Traefik route (Nextcloud, same node only),
   and offered only when it is bound to the mail instance's user domain (and, for

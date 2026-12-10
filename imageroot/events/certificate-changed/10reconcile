@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, os.path.join(os.environ["AGENT_INSTALL_DIR"], "pypkg"))
 
 import agent
-from automx import node, reconcile, state
+from automx import node, reconcile, signing, state
 
 event = json.load(sys.stdin)
 settings = state.load_settings()
@@ -26,5 +26,7 @@ service_host = settings.get("service_host") or node.get_node_fqdn()
 if not agent.certificate_event_matches(event, service_host):
     sys.exit(0)
 
+# render-automx-conf otherwise reuses the certificate it holds (issue #82)
+os.environ[signing.REFRESH_VAR] = "1"
 rdb = agent.redis_connect(use_replica=True)
 reconcile.reconcile(rdb)

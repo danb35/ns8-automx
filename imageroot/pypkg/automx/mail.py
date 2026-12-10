@@ -15,17 +15,20 @@
 # enabled, so a mail module installed later can't take over silently.
 #
 # Confirmed against a real read of NethServer/ns8-mail (DESIGN.md 3.2):
-# get-configuration returns {"hostname", "user_domain"}, list-domains
-# returns an array of {"domain", "addusers", "addgroups", "addaliases",
-# "catchall", "bccaddr", "description"} with no per-domain ports or
-# user_domain.
+# list-domains returns an array of {"domain", "addusers", "addgroups",
+# "addaliases", "catchall", "bccaddr", "description"} with no per-domain
+# ports or user_domain.
 #
-# get-configuration's "user_domain" is a full descriptor object (from
-# ns8-core's cluster.userdomains.list_domains(), keyed by domain name but
-# returning the *value* dict, which itself repeats the name in a "name"
-# field), not a plain domain-name string -- get_instance_info() below
-# extracts that "name" field, since that's the string Ldapproxy() and
-# agent.bind_user_domains() actually take (DESIGN.md 3.3).
+# The hostname and user domain are read from Redis, not from the mail
+# module's get-configuration action: that action returns the user domain's
+# full descriptor from ns8-core's cluster.userdomains.list_domains(),
+# LDAP bind password included, and core keeps every task's output in Redis
+# in clear for hours (issue #82). automx asked for it on every action and
+# every alias refresh. The imap service key carries the user domain's name
+# (the string Ldapproxy() and agent.bind_user_domains() take, DESIGN.md
+# 3.3); the hostname is POSTFIX_HOSTNAME in the module's environment, which
+# is what get-configuration returned, with the imap key's mail_hostname
+# (recent ns8-mail releases only) as a fallback.
 
 import os
 
@@ -151,14 +154,6 @@ def list_servers(rdb):
     ]
 
 
-def get_configuration(mail_module_id):
-    """{"hostname": str, "user_domain": dict}, from the mail module's own
-    get-configuration action."""
-    response = agent.tasks.run(f"module/{mail_module_id}", action="get-configuration", data={}, extra=HIDDEN)
-    agent.assert_exp(response["exit_code"] == 0, "mail get-configuration failed")
-    return response["output"]
-
-
 def list_domains(mail_module_id):
     """List of domain dicts as ns8-mail's list-domains returns them."""
     response = agent.tasks.run(f"module/{mail_module_id}", action="list-domains", data={}, extra=HIDDEN)
@@ -171,20 +166,22 @@ def get_instance_info(rdb, module_uuid=None):
     for the mail instance in use (or module_uuid), raising MailNotFound or
     MailNotConfigured instead of forcing every caller to re-check for
     None/missing fields.
-    user_domain_name is the plain domain-name string (see module docstring),
-    ready to pass to Ldapproxy()/agent.bind_user_domains()."""
-    module_id = find_instance(rdb, module_uuid)
-    if module_id is None:
+    user_domain_name is the plain domain-name string, ready to pass to
+    Ldapproxy()/agent.bind_user_domains(). The only task it starts is
+    list-domains, whose output holds no secret."""
+    provider = _provider(rdb, module_uuid)
+    if provider is None:
         wanted = module_uuid or bound_uuid()
         if wanted and _is_mail_module(rdb, wanted):
             raise MailNotConfigured()
         raise MailNotFound()
 
-    config = get_configuration(module_id)
-    hostname = config.get("hostname")
-    user_domain = config.get("user_domain")
+    module_id = provider["module_id"]
+    env = rdb.hgetall(f"module/{module_id}/environment") or {}
+    hostname = env.get("POSTFIX_HOSTNAME") or provider.get("mail_hostname")
+    user_domain = provider.get("user_domain")
     if not hostname or not user_domain:
         raise MailNotConfigured()
 
     domain_names = {d["domain"] for d in list_domains(module_id)}
-    return module_id, hostname, user_domain["name"], domain_names
+    return module_id, hostname, user_domain, domain_names

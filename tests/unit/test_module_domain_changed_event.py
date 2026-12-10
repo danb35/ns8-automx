@@ -75,13 +75,9 @@ class ModuleDomainChangedFilterTests(unittest.TestCase):
     def test_reconciles_when_our_own_module_changed(self):
         agent = stub_agent.build(
             tasks_run=lambda agent_id, action, data, **kw: {
-                "get-configuration": {
-                    "exit_code": 0,
-                    "output": {"hostname": "mail.example.com", "user_domain": {"name": "example.com"}},
-                },
                 "list-domains": {"exit_code": 0, "output": [{"domain": "example.com"}]},
             }[action],
-            list_service_providers_result=[{"module_id": "mail1"}],
+            list_service_providers_result=[{"module_id": "mail1", "user_domain": "example.com", "mail_hostname": "mail.example.com"}],
         )
         reconcile_mock = run_handler({"modules": ["automx1"], "domains": ["example.com"]}, agent, module_id="automx1")
         reconcile_mock.assert_called_once()
