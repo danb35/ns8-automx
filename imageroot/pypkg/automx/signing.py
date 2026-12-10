@@ -33,7 +33,11 @@ PEM_CERT = re.compile(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----
 def fetch(fqdn):
     """(type, cert_pem, key_pem) from Traefik's get-certificate: type is
     "internal" (ACME), "custom" (uploaded) or "selfsigned" (Traefik's
-    fallback when it has nothing for fqdn). cert_pem may hold a chain."""
+    fallback when it has nothing for fqdn). cert_pem may hold a chain.
+
+    The task's output holds the private key, and core keeps it in Redis in
+    clear for hours (issue #82): call it only when the certificate held may
+    be out of date (render-automx-conf's held_signing())."""
     response = agent.tasks.run(
         agent_id=agent.resolve_agent_id("traefik@node"),
         action="get-certificate",
@@ -46,12 +50,37 @@ def fetch(fqdn):
     return output["type"], base64.b64decode(first["cert"]), base64.b64decode(first["key"])
 
 
+# Fetch again once the certificate held has less than this left. Let's
+# Encrypt renews 30 days ahead, and certificate-changed should have brought
+# the new one by then; this covers a renewal that sent no event.
+REFRESH_BEFORE_EXPIRY = datetime.timedelta(days=14)
+# Set by the certificate-changed handler: fetch the certificate even if the
+# one held is still good.
+REFRESH_VAR = "AUTOMX_REFRESH_CERTIFICATE"
+
+
+def _expiry(cert):
+    return getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+
+
+def expires_soon(cert_pem):
+    """Whether the (first) certificate in cert_pem expires within
+    REFRESH_BEFORE_EXPIRY, or cannot be read."""
+    from cryptography import x509
+
+    try:
+        cert = x509.load_pem_x509_certificate(cert_pem)
+    except (ValueError, TypeError):
+        return True
+    return _expiry(cert) - datetime.datetime.now(datetime.timezone.utc) < REFRESH_BEFORE_EXPIRY
+
+
 def _not_valid(cert):
     # cryptography >= 42 has the *_utc properties. The NS8 agent's version
     # depends on the node's Python: 39.0.0 on older cores, 46.0.3 on a
     # Debian 13 node (2026-09-29).
     before = getattr(cert, "not_valid_before_utc", None) or cert.not_valid_before.replace(tzinfo=datetime.timezone.utc)
-    after = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+    after = _expiry(cert)
     now = datetime.datetime.now(datetime.timezone.utc)
     return not before <= now <= after
 

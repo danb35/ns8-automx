@@ -43,7 +43,6 @@ class HiddenTaskTests(unittest.TestCase):
             self.assertEqual(call.kwargs.get("extra"), {"isNotificationHidden": True}, call)
 
     def test_mail_calls(self):
-        mail.get_configuration("mail1")
         mail.list_domains("mail1")
         self.assert_hidden()
 

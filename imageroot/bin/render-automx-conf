@@ -202,13 +202,55 @@ def profile_options(effective, urls):
     }
 
 
+def held_signing(service_host):
+    """(status, cert_pem, key_pem) of the signing material already in place
+    for service_host, if it can be used again without asking Traefik: its
+    get-certificate output holds the private key and stays in Redis for
+    hours (issue #82), and a render runs on every reconcile and service
+    start. None when it must be fetched: none held, another host, the
+    certificate-changed handler asked for a fresh one, no usable
+    certificate last time, or one close to expiry. Without a real
+    certificate Traefik answers with its self-signed fallback, whose key no
+    client trusts, and asking again on each render picks up the first real
+    one even if no certificate-changed event reports it (unverified,
+    DESIGN.md 2)."""
+    if os.environ.get(signing.REFRESH_VAR) == "1":
+        return None
+    held = {name: os.path.join(state.STATE_DIR, SIGNING_DIR, name) for name in SIGNING_FILES}
+    try:
+        with open(held["status.json"], encoding="utf-8") as f:
+            status = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if status.get("host") != service_host:
+        return None
+    if status.get("problem") is not None:
+        return None
+    try:
+        with open(held["cert.pem"], "rb") as f:
+            cert_pem = f.read()
+        with open(held["key.pem"], "rb") as f:
+            key_pem = f.read()
+    except OSError:
+        return None
+    if signing.expires_soon(cert_pem):
+        return None
+    return status, cert_pem, key_pem
+
+
 def write_signing(paths, service_host):
     """Write the service host's certificate and key for automx to sign
     with, plus status.json for get-configuration. Returns whether automx
     should sign. A certificate automx can't use (ECDSA, expired, ...) or a
     failed fetch skips signing with the reason recorded, instead of making
     automx refuse to load its configuration."""
+    held = held_signing(service_host)
+    if held:
+        status, cert_pem, key_pem = held
+        return _write_signing_files(paths, service_host, status, cert_pem, key_pem)
+
     status = {"host": service_host, "certificate_type": None, "problem": None, "trusted": None}
+    cert_pem = key_pem = None
     try:
         cert_type, cert_pem, key_pem = signing.fetch(service_host)
         status["certificate_type"] = cert_type
@@ -224,9 +266,14 @@ def write_signing(paths, service_host):
         print(agent.SD_WARNING + f"cannot read the certificate of {service_host}: {exc}", file=sys.stderr)
         status["problem"] = "not_available"
 
-    os.makedirs(os.path.dirname(paths["status.json"]), exist_ok=True)
     if status["problem"] is None:
         status["trusted"] = signing.trusted(cert_pem)
+    return _write_signing_files(paths, service_host, status, cert_pem, key_pem)
+
+
+def _write_signing_files(paths, service_host, status, cert_pem, key_pem):
+    os.makedirs(os.path.dirname(paths["status.json"]), exist_ok=True)
+    if status["problem"] is None:
         atomic_write(paths["cert.pem"], cert_pem.decode("ascii"), mode=0o640)
         atomic_write(paths["key.pem"], key_pem.decode("ascii"), mode=0o600)
     else:
