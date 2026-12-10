@@ -108,7 +108,10 @@ Autodiscover
     IF    $host
         ${url} =    Set Variable    --resolve ${host}:443:127.0.0.1 -k https://${host}${path}
     ELSE
-        ${url} =    Set Variable    "http://127.0.0.1:$(redis-cli HGET module/${module_id}/environment TCP_PORT)${path}"
+        # The port separately: redis-cli inside $() would read the request
+        # body from curl's stdin
+        ${port} =    Execute Command    redis-cli HGET module/${module_id}/environment TCP_PORT
+        ${url} =    Set Variable    http://127.0.0.1:${port}${path}
     END
     ${out}  ${rc} =    Execute Command
     ...    printf '%s' '${body}' | curl -fsS -H 'content-type: text/xml' --data-binary @- ${url}

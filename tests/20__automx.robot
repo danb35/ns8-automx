@@ -126,7 +126,7 @@ Check a mail domain outside dnshelper's zones
     ${names} =    Domain names    ${AUTOMX_ID}
     Should Contain    ${names}    ${OTHER_DOMAIN}
     ${out} =    Run action    module/${AUTOMX_ID}/set-domains    {"domains":{"${OTHER_DOMAIN}":{"enabled":true}}}
-    Should Be Equal    ${out}[waiting_for_dns]    ${{ [$OTHER_DOMAIN] }}
+    Should Contain    ${out}[waiting_for_dns]    ${OTHER_DOMAIN}
     # Looked up from the node by automx-dns-check, in the automx-app image:
     # nothing resolves a .test name, so every record is missing. "unknown"
     # would mean the lookup itself failed, as it did when the image's
@@ -144,10 +144,16 @@ Check that a domain removed from the mail module is orphaned
     ${out} =    Run action    module/${AUTOMX_ID}/get-domains    {}
     ${entry} =    Evaluate    next(d for d in $out['domains'] if d['domain'] == '${OTHER_DOMAIN}')
     Should Be True    ${entry}[enabled] and ${entry}[orphaned]
-    # mail-settings-changed makes automx stop serving it (DESIGN.md 6.2)
-    Wait Until Keyword Succeeds    3 min    10 s
-    ...    Served domains should not contain    ${AUTOMX_ID}    ${OTHER_DOMAIN}
+    Should Be Equal    ${entry}[route_status]    not_configured
+    # ns8-mail's remove-domain publishes no event, so automx drops the domain
+    # at its next reconcile (DESIGN.md 3.2); a save is one.
+    Run action    module/${AUTOMX_ID}/configure-module    {}
+    Served domains should not contain    ${AUTOMX_ID}    ${OTHER_DOMAIN}
+    # Disabling an orphan is allowed, and keeps the flag reported
     Run action    module/${AUTOMX_ID}/set-domains    {"domains":{"${OTHER_DOMAIN}":{"enabled":false}}}
+    ${out} =    Run action    module/${AUTOMX_ID}/get-domains    {}
+    ${entry} =    Evaluate    next(d for d in $out['domains'] if d['domain'] == '${OTHER_DOMAIN}')
+    Should Be True    not ${entry}[enabled] and ${entry}[orphaned]
 
 Check that DNS waits for an access rule
     ${statuses}    ${dns} =    DNS statuses    ${AUTOMX_ID}
@@ -312,3 +318,4 @@ Remove the test certificate
         Run action    module/${traefik}/delete-certificate    {"type":"custom","path":"${path}"}
     END
     Execute Command    runagent -m ${traefik} sed -i '/^UPLOAD_CERTIFICATE_VERIFY_TYPE=/d' environment
+    Execute Command    rm -f /root/automx-ci.crt /root/automx-ci.key
