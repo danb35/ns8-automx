@@ -264,14 +264,10 @@ Check that profiles are signed with the service host's certificate
     ${config} =    Run action    module/${AUTOMX_ID}/get-configuration    {}
     Should Be Equal    ${config}[signing][host]    ${fqdn}
     Should Be Equal    ${config}[signing][trusted]    ${False}
-    Apple profile    ${AUTOMX_ID}    ${TEST_LOGIN}@${MAIL_DOMAIN}
-    ${signer}  ${rc} =    Execute Command
-    ...    openssl cms -verify -noverify -inform DER -in /root/automx-ci-profile -out /dev/null -signer /dev/stdout
-    ...    return_rc=True
-    Should Be Equal As Integers    ${rc}    0    the profile is not a CMS signature: ${signer}
-    ${expected} =    Execute Command    openssl x509 -noout -fingerprint -sha256 -in /root/automx-ci.crt
-    ${actual} =    Execute Command    echo '${signer}' | openssl x509 -noout -fingerprint -sha256
-    Should Be Equal    ${actual}    ${expected}
+    # The status is written when the configuration is rendered, before
+    # automx has restarted with it: retry until a signed profile comes back
+    Wait Until Keyword Succeeds    1 min    5 s
+    ...    Profile should be signed by the test certificate    ${AUTOMX_ID}
     [Teardown]    Remove the test certificate
 
 Check that turning signing off serves unsigned profiles
@@ -310,6 +306,17 @@ Remove automx
     Should Be Equal As Integers    ${rc}    0
 
 *** Keywords ***
+Profile should be signed by the test certificate
+    [Arguments]    ${module_id}
+    Apple profile    ${module_id}    ${TEST_LOGIN}@${MAIL_DOMAIN}
+    ${signer}  ${rc} =    Execute Command
+    ...    openssl cms -verify -noverify -inform DER -in /root/automx-ci-profile -out /dev/null -signer /dev/stdout
+    ...    return_rc=True
+    Should Be Equal As Integers    ${rc}    0    the profile is not a CMS signature: ${signer}
+    ${expected} =    Execute Command    openssl x509 -noout -fingerprint -sha256 -in /root/automx-ci.crt
+    ${actual} =    Execute Command    echo '${signer}' | openssl x509 -noout -fingerprint -sha256
+    Should Be Equal    ${actual}    ${expected}
+
 Remove the test certificate
     ${traefik} =    Traefik ID
     ${list} =    Run action    module/${traefik}/list-certificates    {}
