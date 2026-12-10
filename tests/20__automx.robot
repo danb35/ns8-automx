@@ -145,10 +145,12 @@ Check that a domain removed from the mail module is orphaned
     ${entry} =    Evaluate    next(d for d in $out['domains'] if d['domain'] == '${OTHER_DOMAIN}')
     Should Be True    ${entry}[enabled] and ${entry}[orphaned]
     Should Be Equal    ${entry}[route_status]    not_configured
-    # ns8-mail's remove-domain publishes no event, so automx drops the domain
-    # at its next reconcile (DESIGN.md 3.2); a save is one.
-    Run action    module/${AUTOMX_ID}/configure-module    {}
-    Served domains should not contain    ${AUTOMX_ID}    ${OTHER_DOMAIN}
+    # ns8-mail's remove-domain publishes no event: automx-aliases.timer's run
+    # notices the change and reconciles (DESIGN.md 3.2). It runs every 15
+    # minutes, so start its service now instead of waiting for it.
+    Execute Command    runagent -m ${AUTOMX_ID} systemctl --user start --no-block automx-aliases.service
+    Wait Until Keyword Succeeds    3 min    5 s
+    ...    Served domains should not contain    ${AUTOMX_ID}    ${OTHER_DOMAIN}
     # Disabling an orphan is allowed, and keeps the flag reported
     Run action    module/${AUTOMX_ID}/set-domains    {"domains":{"${OTHER_DOMAIN}":{"enabled":false}}}
     ${out} =    Run action    module/${AUTOMX_ID}/get-domains    {}

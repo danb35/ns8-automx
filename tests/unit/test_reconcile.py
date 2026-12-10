@@ -110,6 +110,65 @@ class ReconcileLockTests(unittest.TestCase):
         self.assertEqual(max(max_concurrent), 1, "lock() and reconcile()'s internal lock didn't serialize")
 
 
+class ReconcileIfChangedTests(unittest.TestCase):
+    # ns8-mail's add-domain and remove-domain publish no event (DESIGN.md
+    # 3.2): refresh-aliases compares the mail module's domains with
+    # automx.conf's allowlist and reconciles only when they differ.
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        p = mock.patch.object(reconcile.state, "STATE_DIR", self.tmpdir.name)
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(reconcile, "reconcile_locked", return_value={"reload_failed": False})
+        self.locked = p.start()
+        self.addCleanup(p.stop)
+        reconcile.state.save_domains({
+            "a.example": {"enabled": True},
+            "b.example": {"enabled": True},
+            "off.example": {"enabled": False},
+        })
+
+    def serve(self, domains):
+        with open(os.path.join(self.tmpdir.name, "automx.conf"), "w", encoding="utf-8") as f:
+            # The [global] section's script stanza has bare %u: read without interpolation
+            f.write(f"[automx]\nprovider = ns8.example\ndomains = {domains}\n\n[global]\nscript = x %u %d %s\n")
+
+    def test_served_domains_reads_the_allowlist(self):
+        self.serve("a.example, b.example")
+        self.assertEqual(reconcile.served_domains(), {"a.example", "b.example"})
+
+    def test_served_domains_without_a_rendered_config_is_empty(self):
+        self.assertEqual(reconcile.served_domains(), set())
+
+    def test_unchanged_does_not_reconcile(self):
+        self.serve("a.example, b.example")
+        # A new mail domain, or a disabled one, is not served either way
+        self.assertIsNone(reconcile.reconcile_if_changed(None, {"a.example", "b.example", "off.example", "new.example"}))
+        self.locked.assert_not_called()
+
+    def test_removed_domain_reconciles(self):
+        self.serve("a.example, b.example")
+        self.assertEqual(reconcile.reconcile_if_changed(None, {"a.example"}), {"reload_failed": False})
+        self.locked.assert_called_once()
+
+    def test_enabled_domain_back_in_mail_reconciles(self):
+        self.serve("a.example")
+        reconcile.reconcile_if_changed(None, {"a.example", "b.example"})
+        self.locked.assert_called_once()
+
+    def test_nothing_rendered_and_nothing_usable_does_not_reconcile(self):
+        self.assertIsNone(reconcile.reconcile_if_changed(None, set()))
+        self.locked.assert_not_called()
+
+    def test_served_but_nothing_usable_reconciles(self):
+        # E.g. the bound mail module is gone: automx must stop
+        self.serve("a.example")
+        reconcile.reconcile_if_changed(None, set())
+        self.locked.assert_called_once()
+
+
 class ReconcileDnsGateTests(unittest.TestCase):
     # DESIGN.md 5.6: reconcile_locked() must not create a domain's routes
     # before its DNS resolves, must not re-check (or tear down) a domain

@@ -63,6 +63,7 @@
 # reconcile() with no state write of its own, so reconcile() keeps
 # acquiring the lock itself for them.
 
+import configparser
 import fcntl
 import os
 import subprocess
@@ -98,6 +99,43 @@ def reconcile(rdb):
     set-domains/10apply) should use lock() + reconcile_locked() directly
     instead."""
     with lock():
+        return reconcile_locked(rdb)
+
+
+def served_domains():
+    """The domains in the rendered automx.conf's allowlist, as a set; empty
+    when nothing is rendered (render-automx-conf removes the file then)."""
+    config = configparser.ConfigParser(interpolation=None)
+    try:
+        with open(os.path.join(state.STATE_DIR, "automx.conf"), encoding="utf-8") as f:
+            config.read_file(f)
+    except FileNotFoundError:
+        return set()
+    value = config.get("automx", "domains", fallback="")
+    return {d.strip() for d in value.split(",") if d.strip()}
+
+
+def reconcile_if_changed(rdb, mail_domain_names):
+    """Reconciles only when the enabled domains the mail module still has
+    differ from what automx.conf serves, and returns reconcile()'s result,
+    or None when nothing changed.
+
+    ns8-mail's add-domain and remove-domain publish no event (DESIGN.md
+    3.2), so refresh-aliases, which already asks the mail module for its
+    domains on automx-aliases.timer, calls this with them: a domain removed
+    from the mail module leaves the allowlist at the next run instead of
+    at the next save, and an enabled domain added back returns to it.
+    Checked under the lock, so a change another caller is reconciling
+    right now is not reconciled twice."""
+    with lock():
+        wanted = set(domains.enabled_usable(mail_domain_names, state.load_domains()))
+        served = served_domains()
+        if wanted == served:
+            return None
+        print(
+            f"mail domains changed (serving {sorted(served)}, should serve {sorted(wanted)}), reconciling",
+            file=sys.stderr,
+        )
         return reconcile_locked(rdb)
 
 

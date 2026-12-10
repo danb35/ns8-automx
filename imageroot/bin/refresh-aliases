@@ -11,6 +11,11 @@
 # automx-aliases.timer, shortly after automx starts and then every 15
 # minutes, and from reconcile() after a settings or domain change.
 #
+# add-domain and remove-domain publish no event either, so each run also
+# compares the mail module's domains with what automx.conf serves and
+# reconciles when they differ (reconcile.reconcile_if_changed()), using the
+# list-domains answer it needs anyway.
+#
 # The map sits in a directory bind-mounted into the container, not a
 # single-file mount: the file is replaced atomically (a new inode), which a
 # file mount would never see, while a directory mount does. The lookup
@@ -26,7 +31,7 @@ import sys
 import agent
 
 sys.path.insert(0, os.path.join(os.environ["AGENT_INSTALL_DIR"], "pypkg"))
-from automx import aliases, domains, mail, state  # noqa: E402
+from automx import aliases, domains, mail, reconcile, state  # noqa: E402
 
 ALIASES_DIR = os.path.join(state.STATE_DIR, "aliases")
 ALIASES_PATH = os.path.join(ALIASES_DIR, "aliases.json")
@@ -41,11 +46,9 @@ def write_map(alias_map):
     os.replace(tmp_path, ALIASES_PATH)
 
 
-def build():
+def build(mail_module_id, mail_domain_names):
     settings = state.load_settings()
     domains_state = state.load_domains()
-    rdb = agent.redis_connect(use_replica=True)
-    mail_module_id, _hostname, _user_domain, mail_domain_names = mail.get_instance_info(rdb)
     # resolve_aliases can be set per domain (DESIGN.md 12, 0.4): only the
     # enabled domains where it is on get their aliases in the map.
     wanted = [
@@ -66,10 +69,28 @@ def build():
 
 
 def main():
+    rdb = agent.redis_connect(use_replica=True)
     try:
-        alias_map = build()
+        mail_module_id, _hostname, _user_domain, mail_domain_names = mail.get_instance_info(rdb)
     except (mail.MailNotFound, mail.MailNotConfigured):
-        alias_map = {}
+        # Nothing can be served: reconcile_if_changed() stops automx if it
+        # still serves something (DESIGN.md 3.2, "Bound module gone").
+        mail_module_id, mail_domain_names = None, set()
+    except Exception as exc:
+        # Not "no domains": a failed call must never make automx drop them.
+        print(agent.SD_WARNING + f"could not read the mail domains, keeping the previous alias map: {exc}", file=sys.stderr)
+        return
+
+    try:
+        reconcile.reconcile_if_changed(rdb, mail_domain_names)
+    except Exception as exc:
+        print(agent.SD_WARNING + f"could not reconcile a mail domain change: {exc}", file=sys.stderr)
+
+    if mail_module_id is None:
+        write_map({})
+        return
+    try:
+        alias_map = build(mail_module_id, mail_domain_names)
     except Exception as exc:
         print(agent.SD_WARNING + f"could not refresh the alias map, keeping the previous one: {exc}", file=sys.stderr)
         return
