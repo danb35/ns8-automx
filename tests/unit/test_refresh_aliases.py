@@ -6,6 +6,7 @@
 # now that resolve_aliases can be set per domain (DESIGN.md 12, 0.4).
 
 import importlib.machinery
+import json
 import importlib.util
 import os
 import sys
@@ -49,10 +50,8 @@ class BuildTests(unittest.TestCase):
         agent = stub_agent.build(
             tasks_run=lambda agent_id, action, data, **kw: {"exit_code": 0, "output": {"addresses": ADDRESSES}},
         )
-        info = ("mail1", "mail.example", "ad.example", {"a.example", "b.example"})
-        with mock.patch.object(refresh, "agent", agent), \
-                mock.patch.object(refresh.mail, "get_instance_info", return_value=info):
-            return refresh.build(), agent
+        with mock.patch.object(refresh, "agent", agent):
+            return refresh.build("mail1", {"a.example", "b.example"}), agent
 
     def test_default_on_maps_every_enabled_domain(self):
         alias_map, _agent = self.build({}, {"a.example": {"enabled": True}, "b.example": {"enabled": True}})
@@ -76,6 +75,78 @@ class BuildTests(unittest.TestCase):
         alias_map, agent = self.build({"resolve_aliases": False}, {"a.example": {"enabled": True}})
         self.assertEqual(alias_map, {})
         agent.tasks.run.assert_not_called()
+
+
+class MainTests(unittest.TestCase):
+    # main() also notices a mail domain added or removed (ns8-mail publishes
+    # no event for either, DESIGN.md 3.2) and reconciles only then.
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        for target, attr, value in (
+            (refresh.state, "STATE_DIR", self.tmpdir.name),
+            (refresh, "ALIASES_DIR", os.path.join(self.tmpdir.name, "aliases")),
+            (refresh, "ALIASES_PATH", os.path.join(self.tmpdir.name, "aliases", "aliases.json")),
+            (refresh, "agent", stub_agent.build(
+                tasks_run=lambda agent_id, action, data, **kw: {"exit_code": 0, "output": {"addresses": ADDRESSES}},
+            )),
+        ):
+            patcher = mock.patch.object(target, attr, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.reconcile = mock.patch.object(refresh.reconcile, "reconcile_locked", return_value={}).start()
+        self.addCleanup(mock.patch.stopall)
+        refresh.state.save_settings({})
+        refresh.state.save_domains({"a.example": {"enabled": True}, "b.example": {"enabled": True}})
+
+    def serve(self, *domains):
+        with open(os.path.join(self.tmpdir.name, "automx.conf"), "w", encoding="utf-8") as f:
+            f.write("[automx]\nprovider = ns8.example\ndomains = %s\n\n[global]\nscript = x %%u %%d %%s\n" % ", ".join(domains))
+
+    def run_main(self, info=None, error=None):
+        with mock.patch.object(refresh.mail, "get_instance_info", return_value=info, side_effect=error):
+            refresh.main()
+
+    def alias_map(self):
+        with open(refresh.ALIASES_PATH, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_nothing_changed_does_not_reconcile(self):
+        self.serve("a.example", "b.example")
+        self.run_main(("mail1", "mail.example", "ad.example", {"a.example", "b.example", "c.example"}))
+        self.reconcile.assert_not_called()
+        self.assertEqual(set(self.alias_map()), {"fred.flintstone@a.example", "fred.flintstone@b.example"})
+
+    def test_domain_removed_from_mail_reconciles(self):
+        self.serve("a.example", "b.example")
+        self.run_main(("mail1", "mail.example", "ad.example", {"a.example"}))
+        self.reconcile.assert_called_once()
+        self.assertEqual(self.alias_map(), {"fred.flintstone@a.example": "fred"})
+
+    def test_enabled_domain_added_back_reconciles(self):
+        self.serve("a.example")
+        self.run_main(("mail1", "mail.example", "ad.example", {"a.example", "b.example"}))
+        self.reconcile.assert_called_once()
+
+    def test_mail_module_gone_reconciles_and_empties_the_map(self):
+        self.serve("a.example", "b.example")
+        self.run_main(error=refresh.mail.MailNotFound())
+        self.reconcile.assert_called_once()
+        self.assertEqual(self.alias_map(), {})
+
+    def test_failed_mail_call_changes_nothing(self):
+        # A list-domains failure is not "no domains": automx keeps serving.
+        self.serve("a.example", "b.example")
+        self.run_main(error=RuntimeError("mail list-domains failed"))
+        self.reconcile.assert_not_called()
+        self.assertFalse(os.path.exists(refresh.ALIASES_PATH))
+
+    def test_failed_reconcile_still_refreshes_the_map(self):
+        self.reconcile.side_effect = RuntimeError("boom")
+        self.serve("a.example", "b.example")
+        self.run_main(("mail1", "mail.example", "ad.example", {"a.example"}))
+        self.assertEqual(self.alias_map(), {"fred.flintstone@a.example": "fred"})
 
 
 if __name__ == "__main__":

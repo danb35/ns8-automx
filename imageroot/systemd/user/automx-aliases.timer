@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 
-# ns8-mail publishes no event when an address changes, so the alias map is
+# ns8-mail publishes no event when an address or a domain changes, so the
+# alias map (and the served domain list, see refresh-aliases) is
 # refreshed on a schedule: shortly after automx starts, then every 15
 # minutes. automx.service pulls this timer in (Wants=) and PartOf= stops
 # it again with the service, so it only runs while automx does.
