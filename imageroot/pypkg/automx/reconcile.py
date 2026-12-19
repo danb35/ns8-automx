@@ -32,7 +32,7 @@
 # event handler is mid-run). A single render (render-automx-conf) takes
 # ~20s on a real node -- NS8's task-based RPCs for mail/node data each cost
 # several seconds -- and a full reconcile does two (reload-automx's own
-# staged render, then automx.service's ExecStartPre render on restart), so
+# staged render, then automx.service's own render on restart), so
 # ~45s is a realistic window for two reconcile() calls to overlap. Found on
 # a real node, 2026-09-22: an overlapping `systemctl stop` (from one call's
 # reload-automx) landed on a still-starting automx.service (another call's

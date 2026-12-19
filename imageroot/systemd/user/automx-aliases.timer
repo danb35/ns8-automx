@@ -12,6 +12,10 @@
 [Unit]
 Description=Periodic refresh of the automx mail alias map
 PartOf=automx.service
+# PartOf= also restarts this timer each time automx is restarted, so repeated
+# automx restarts used to exhaust the timer's own start limit and leave it
+# failed, with no more refreshes even once automx was running.
+StartLimitIntervalSec=0
 
 [Timer]
 OnActiveSec=5s
