@@ -18,7 +18,7 @@
 # (it has no upstream image tag to follow here), so this needs a manual bump
 # tracked the same way as any other pinned source dependency.
 
-FROM python:3.14.10-slim-trixie AS builder
+FROM python:3.14.11-slim-trixie AS builder
 
 ARG AUTOMX_REF=v3.0.0-beta.5
 # dnspython is pinned here for automx-dns-check (DESIGN.md 5.4); Renovate
@@ -41,7 +41,7 @@ RUN python -m venv /opt/automx \
     && /opt/automx/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/automx/bin/pip install --no-cache-dir '.[ldap]' dnspython=="${DNSPYTHON_VERSION}"
 
-FROM python:3.14.10-slim-trixie AS runtime
+FROM python:3.14.11-slim-trixie AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libldap2 \
