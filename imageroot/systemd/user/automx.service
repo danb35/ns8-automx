@@ -25,12 +25,19 @@
 Description=Podman automx.service
 Wants=network-online.target automx-aliases.timer
 After=network-online.target
+# Never give up (DESIGN.md 4.1, "Starting after a reboot"): at boot the render
+# below fails until the cluster API and the mail module's agent answer, and on
+# a worker node that also waits for the leader. With systemd's defaults (5
+# starts in 10s, 100ms apart) automx used up its starts within seconds and
+# stayed down until started by hand. RestartSec= sets the pace.
+StartLimitIntervalSec=0
 
 [Service]
 Environment=PODMAN_SYSTEMD_UNIT=%n
 EnvironmentFile=-%S/state/environment
 WorkingDirectory=%S/state
 Restart=always
+RestartSec=10
 # Covers the pre-start render (several NS8 task round trips) plus the
 # ExecStartPost readiness wait below.
 TimeoutStartSec=180
@@ -49,7 +56,14 @@ ExecStartPre=/bin/rm -f %t/automx.pid %t/automx.ctr-id
 # current module state before every start (DESIGN.md 4.2: "regenerated on
 # every service start"), so a stale/missing render never leaves the old
 # container config silently running past a state change.
-ExecStartPre=runagent render-automx-conf
+#
+# ExecCondition=, not ExecStartPre=: the renderer's exit 2 means there is
+# nothing to serve (EXIT_NOTHING_TO_RENDER, e.g. no domain enabled), which
+# must neither be retried forever nor show as a failed service. Here 1-254
+# skips the start and leaves the unit inactive, while 255 is a failure that
+# Restart= retries, so every other error, Python's exit 1 included, is
+# turned into 255.
+ExecCondition=/bin/sh -c 'runagent render-automx-conf; rc=$$?; case $$rc in 0|2) exit $$rc;; *) exit 255;; esac'
 # The alias map directory is mounted, not the file inside it: the map is
 # replaced atomically while the container runs (imageroot/bin/refresh-aliases).
 ExecStartPre=/bin/mkdir -p %S/state/aliases %S/state/signing

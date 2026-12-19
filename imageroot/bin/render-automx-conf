@@ -9,7 +9,7 @@
 # INSIDE the automx-app container and cannot see any of this.
 #
 # Called two ways (DESIGN.md 4.2/4.3):
-#   - as automx.service's ExecStartPre, a safety-net re-render straight to
+#   - as automx.service's ExecCondition, a safety-net re-render straight to
 #     the live paths before every start (e.g. after a reboot);
 #   - via `--suffix .staging` from imageroot/bin/reload-automx, which
 #     validates the staged output with `automx config validate` before
@@ -100,8 +100,8 @@ def main():
         # Not a warning: zero enabled/usable domains is an expected state
         # (DESIGN.md 4.3, "With zero enabled domains the service is
         # stopped"). Whoever called us decides what "stopped" means here:
-        # as automx.service's ExecStartPre, exiting nonzero simply prevents
-        # the start; reload-automx, seeing the same zero count, is expected
+        # as automx.service's ExecCondition, this exit code skips the start
+        # without a failure or a retry; reload-automx, seeing the same zero count, is expected
         # to call `systemctl --user stop` itself.
         clear_rendered_state(automx_conf_path, ldap_lookup_path, *signing_paths.values())
         sys.exit(EXIT_NOTHING_TO_RENDER)
@@ -113,7 +113,7 @@ def main():
     # discarded", per its own docstring) -- it does not skip the call or the
     # resulting module-domain-changed event when the binding is already
     # exactly this. render-automx-conf runs on every automx.service start
-    # (ExecStartPre) and every reconcile() call, so calling it unconditionally
+    # (ExecCondition) and every reconcile() call, so calling it unconditionally
     # here re-fired module-domain-changed on every single render; our own
     # module-domain-changed handler calls reconcile(), which renders again,
     # which re-binds again -- a self-sustaining loop with no other trigger
