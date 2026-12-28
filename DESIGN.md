@@ -45,7 +45,7 @@ The module:
 
 ### v2 implementation notes
 
-**CalDAV/CardDAV and ActiveSync (implemented 2026-09-29; real-node and device results below).** automx is pinned to `v3.0.0-beta.5`; `v3.0.0-beta.4` was the first release with DAV accounts in Mobileconfig (contributed upstream as croessner/automx#1). Where each module keeps what we need, read from its own repository:
+**CalDAV/CardDAV and ActiveSync (implemented 2026-09-29; real-node and device results below).** automx is pinned to `v3.0.0-beta.6`; `v3.0.0-beta.4` was the first release with DAV accounts in Mobileconfig (contributed upstream as croessner/automx#1). Where each module keeps what we need, read from its own repository:
 
 | Module | Host | CalDAV/CardDAV | ActiveSync | Mail module it uses |
 |---|---|---|---|---|

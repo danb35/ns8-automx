@@ -10,17 +10,18 @@
 # build-images.sh as a second image alongside the module's own agent image,
 # and is what imageroot/systemd/user/automx-app.service actually runs.
 #
-# Pinned to the v3.0.0-beta.5 tag (commit e82d7f2e7be4...): beta.4 added
+# Pinned to the v3.0.0-beta.6 tag (commit faaa1ae0f96f...): beta.4 added
 # CalDAV/CardDAV accounts in Mobileconfig profiles, beta.5 serves the
 # capitalized /Autodiscover/Autodiscover.xml path (croessner/automx#2; it
-# was a local patch before). Bump AUTOMX_REF when upstream cuts a new
+# was a local patch before), and beta.6 changes only upstream's own
+# container builds. Bump AUTOMX_REF when upstream cuts a new
 # release; Renovate does not track this automatically
 # (it has no upstream image tag to follow here), so this needs a manual bump
 # tracked the same way as any other pinned source dependency.
 
 FROM python:3.14.11-slim-trixie AS builder
 
-ARG AUTOMX_REF=v3.0.0-beta.5
+ARG AUTOMX_REF=v3.0.0-beta.6
 # dnspython is pinned here for automx-dns-check (DESIGN.md 5.4); Renovate
 # tracks it through the annotation below (NethServer/.github ns8 preset).
 # renovate: datasource=pypi packageName=dnspython
